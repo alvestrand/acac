@@ -47,10 +47,33 @@ touching the DOM, so those calculations can be tested separately.
   `father()` and `mother()` contain GUIDs. `parents` contains API
   URLs, with `undefined` meaning not fetched and `[]` meaning no known
   parents. Merges retain aliases so older references still resolve.
+  `ancestorIds` and `ancestorDistances` (ancestor id to shortest
+  number of generations up) follow the parent links and are always up
+  to date, unlike the sets built by `createAncestors()`.
 - `geni_structures.js`: API structure helpers, including
   `resolveParents`, `isolateId`, and `profileFields`. A field used by
   the app must be added to `profileFields`; the fake client filters
   profile data using that list too.
+- `display_functions.js`: display values that do not touch the DOM.
+  The shared-ancestors matrix below the page's boxes is calculated
+  here. `profileSections` splits the profiles into sections, one for
+  each person group of more than one in the group order, then one for
+  the rest; within a section the profile list's order is kept, and
+  `index.js` draws a stronger border where a section starts.
+  `kinshipMatrix` gives each pair its kinship, the sum of 2^-(g1+g2)
+  over the most recent common ancestors (those that are not ancestors
+  of another common ancestor), where g1 and g2 are the generations up
+  from the two profiles by the shortest path and a profile counts as
+  its own ancestor at 0. A parent and child, or full siblings, have
+  1/2 and first cousins 1/8; ancestors unknown to the database only
+  lower it. The cell colors are bands of two generations of distance
+  (`kinshipBand`), white for none, and the pop-up gives the number of
+  the row profile's ancestors that the column profile has or is, out
+  of all of them, and names parent, child, sibling, grandparent and
+  grandchild when the closest common ancestor is that near. Half
+  relations are not told apart from full ones except by the lower
+  kinship, so a half-sibling is a band lighter than its label in the
+  legend.
 - `ancestor_finder.js`: grouping algorithms based on shared ancestors,
   kinship scores, closest ancestors, completeness, or root
   descendants. The selected profile groups and their display contents

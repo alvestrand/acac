@@ -215,6 +215,26 @@ function groupListEntries(groups, db) {
     }));
 }
 
+// The profiles split into sections: first the members of each group of
+// more than one, the groups in their order, then one section of the
+// others. Within a section the order is that of profiles. A profile in
+// several groups stays with the first. Empty sections are left out.
+function profileSections(profiles, groups) {
+  const placed = new Set();
+  const sections = groups
+    .filter((group) => group.persons.length > 1)
+    .map((group) => {
+      const members = new Set(group.persons.map((person) => person.id()));
+      const section = profiles.filter(
+        (profile) => members.has(profile.id()) && !placed.has(profile.id()),
+      );
+      section.forEach((profile) => placed.add(profile.id()));
+      return section;
+    });
+  sections.push(profiles.filter((profile) => !placed.has(profile.id())));
+  return sections.filter((section) => section.length > 0);
+}
+
 // Find every distinct known parent path from a member to an ancestor.
 function pathsToAncestor(db, member, ancestor) {
   const paths = [];
@@ -390,7 +410,132 @@ function groupFileName(groupName, date) {
   );
 }
 
+// Kinship matrix ====================================================
+
+// The kinship of each pair of profiles, the expected share of their
+// ancestry in common: each most recent common ancestor, reached g1
+// generations up from one profile and g2 from the other, adds
+// 2^-(g1+g2), so a parent and child, or two full siblings, have 1/2
+// and first cousins 1/8. A profile counts as its own ancestor at
+// distance 0. Only the most recent common ancestors count, those who
+// are not ancestors of another common ancestor, since their own
+// ancestors lie on the same lines. With several paths to an ancestor,
+// the shortest is used.
+//
+// distances maps a profile id to a Map of ancestor id -> generations
+// up, without the profile itself; ancestorIds maps a profile id to its
+// set of ancestor ids. Returns rows, where rows[i][j] describes
+// profiles[i] and profiles[j]: kinship, the number shared of the
+// ancestors of profiles[i] that profiles[j] has or is, and the number
+// total of them, and closest,
+// the generations up to the closest common ancestor from profiles[i]
+// and profiles[j], or undefined if there is none.
+function kinshipMatrix(profiles, distances, ancestorIds) {
+  const ids = profiles.map((profile) => profile.id());
+  const ups = ids.map((id) => new Map([[id, 0], ...distances(id)]));
+  const ancestors = ids.map((id) => ancestorIds(id));
+  return ids.map((rowId, i) =>
+    ids.map((columnId, j) => {
+      const common = [...ups[i].keys()].filter((id) => ups[j].has(id));
+      const older = new Set();
+      common.forEach((id) =>
+        ancestorIds(id).forEach((ancestor) => older.add(ancestor)),
+      );
+      let kinship = 0;
+      let closest;
+      common
+        .filter((id) => !older.has(id))
+        .forEach((id) => {
+          const up = [ups[i].get(id), ups[j].get(id)];
+          kinship += 2 ** -(up[0] + up[1]);
+          if (
+            closest === undefined ||
+            up[0] + up[1] < closest[0] + closest[1]
+          ) {
+            closest = up;
+          }
+        });
+      // The column's profile counts as its own ancestor here too.
+      const shared = [...ancestors[i]].filter(
+        (id) => id === columnId || ancestors[j].has(id),
+      );
+      return {
+        kinship,
+        shared: shared.length,
+        total: ancestors[i].size,
+        closest,
+      };
+    }),
+  );
+}
+
+// Colors of the matrix cells, from the closest kinship to the most
+// remote one; no kinship is white. Each step is two generations of
+// distance: parent, child, sibling and grandparent in the first,
+// cousins in the next ones.
+const kinshipColors = [
+  [0, 97, 0],
+  [34, 125, 34],
+  [78, 156, 78],
+  [124, 187, 124],
+  [160, 213, 160],
+  [198, 239, 206],
+];
+const kinshipLabels = [
+  'parent, child, sibling, grandparent',
+  'cousin, aunt or uncle',
+  'second cousin',
+  'third cousin',
+  'fourth cousin',
+  'more remote',
+];
+
+// The index in kinshipColors for a kinship above zero, where -log2 of
+// it is the distance in steps through the common ancestors.
+function kinshipBand(kinship) {
+  const distance = -Math.log2(kinship);
+  return Math.min(kinshipColors.length - 1, Math.ceil(distance / 2 - 1e-9) - 1);
+}
+
+// The background color of a matrix cell for a pair with kinship.
+function kinshipCellColor(kinship) {
+  if (kinship <= 0) {
+    return 'rgb(255, 255, 255)';
+  }
+  return `rgb(${kinshipColors[Math.max(0, kinshipBand(kinship))].join(', ')})`;
+}
+
+// The text of the matrix cell's pop-up: shared/total ancestors of the
+// row's profile, and how far up the closest common ancestor is. A
+// closest ancestor that is the row's profile, or the column's, or a
+// parent of both, is named as the relation of the row's profile to the
+// column's: parent, child, sibling, grandparent or grandchild.
+function kinshipCellTitle(cell) {
+  const counts = `${cell.shared}/${cell.total}`;
+  if (cell.closest === undefined) {
+    return counts;
+  }
+  const [up, down] = cell.closest;
+  const relation = {
+    '0,1': 'parent',
+    '1,0': 'child',
+    '1,1': 'sibling',
+    '0,2': 'grandparent',
+    '2,0': 'grandchild',
+  }[`${up},${down}`];
+  if (relation) {
+    return `${counts}, ${relation}`;
+  }
+  return `${counts}, closest common ancestor ${up} and ${down} generations up`;
+}
+
 export {
+  profileSections,
+  kinshipMatrix,
+  kinshipColors,
+  kinshipLabels,
+  kinshipCellColor,
+  kinshipCellTitle,
   initials,
   hidesName,
   displayName,

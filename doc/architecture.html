@@ -222,12 +222,35 @@ Geni’s <code>profile-&lt;id&gt;</code> identifiers to GUIDs.
 <code>father()</code> and <code>mother()</code> contain GUIDs.
 <code>parents</code> contains API URLs, with <code>undefined</code>
 meaning not fetched and <code>[]</code> meaning no known parents. Merges
-retain aliases so older references still resolve.</li>
+retain aliases so older references still resolve.
+<code>ancestorIds</code> and <code>ancestorDistances</code> (ancestor id
+to shortest number of generations up) follow the parent links and are
+always up to date, unlike the sets built by
+<code>createAncestors()</code>.</li>
 <li><code>geni_structures.js</code>: API structure helpers, including
 <code>resolveParents</code>, <code>isolateId</code>, and
 <code>profileFields</code>. A field used by the app must be added to
 <code>profileFields</code>; the fake client filters profile data using
 that list too.</li>
+<li><code>display_functions.js</code>: display values that do not touch
+the DOM. The shared-ancestors matrix below the page’s boxes is
+calculated here. <code>profileSections</code> splits the profiles into
+sections, one for each person group of more than one in the group order,
+then one for the rest; within a section the profile list’s order is
+kept, and <code>index.js</code> draws a stronger border where a section
+starts. <code>kinshipMatrix</code> gives each pair its kinship, the sum
+of 2^-(g1+g2) over the most recent common ancestors (those that are not
+ancestors of another common ancestor), where g1 and g2 are the
+generations up from the two profiles by the shortest path and a profile
+counts as its own ancestor at 0. A parent and child, or full siblings,
+have 1/2 and first cousins 1/8; ancestors unknown to the database only
+lower it. The cell colors are bands of two generations of distance
+(<code>kinshipBand</code>), white for none, and the pop-up gives the
+number of the row profile’s ancestors that the column profile has or is,
+out of all of them, and names parent, child, sibling, grandparent and
+grandchild when the closest common ancestor is that near. Half relations
+are not told apart from full ones except by the lower kinship, so a
+half-sibling is a band lighter than its label in the legend.</li>
 <li><code>ancestor_finder.js</code>: grouping algorithms based on shared
 ancestors, kinship scores, closest ancestors, completeness, or root
 descendants. The selected profile groups and their display contents are

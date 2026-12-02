@@ -1,6 +1,10 @@
 import { Database } from './database.js';
 import { groupingAlgorithms } from './ancestor_finder.js';
 import {
+  profileSections,
+  kinshipMatrix,
+  kinshipCellColor,
+  kinshipCellTitle,
   initials,
   hidesName,
   displayName,
@@ -356,4 +360,92 @@ test('suggestionText shows the name and birth year', () => {
   const [kari, ola] = makeSuggestionPersons();
   expect(suggestionText(kari)).toBe('Kari Nilsdtr Nærum (1790)');
   expect(suggestionText(ola)).toBe('Ola Karisen');
+});
+
+describe('kinshipMatrix', () => {
+  // Grandparent g with children f and u; f has children a and b; u has
+  // child c; x is unrelated.
+  function family() {
+    const db = new Database();
+    db.addWithAttributes('g', { name: 'G' });
+    db.addWithAttributes('f', { name: 'F', father: 'g' });
+    db.addWithAttributes('u', { name: 'U', father: 'g' });
+    db.addWithAttributes('a', { name: 'A', father: 'f' });
+    db.addWithAttributes('b', { name: 'B', father: 'f' });
+    db.addWithAttributes('c', { name: 'C', father: 'u' });
+    db.addWithAttributes('x', { name: 'X' });
+    return db;
+  }
+  function matrix(db, ids) {
+    return kinshipMatrix(
+      ids.map((id) => db.get(id)),
+      (id) => db.ancestorDistances(id),
+      (id) => db.ancestorIds(id),
+    );
+  }
+
+  it('gives parent and child, siblings and cousins their kinship', () => {
+    const rows = matrix(family(), ['f', 'a', 'b', 'c', 'x']);
+    expect(rows[0][1].kinship).toBe(1 / 2);
+    expect(rows[1][2].kinship).toBe(1 / 4);
+    expect(rows[1][3].kinship).toBe(1 / 16);
+    expect(rows[1][4].kinship).toBe(0);
+    expect(rows[1][2].closest).toStrictEqual([1, 1]);
+    expect(rows[0][1].closest).toStrictEqual([0, 1]);
+  });
+
+  it('counts only the most recent common ancestors', () => {
+    const db = new Database();
+    db.addWithAttributes('gg', { name: 'GG' });
+    db.addWithAttributes('g', { name: 'G', father: 'gg' });
+    db.addWithAttributes('a', { name: 'A', father: 'g' });
+    db.addWithAttributes('b', { name: 'B', father: 'g' });
+    const rows = matrix(db, ['a', 'b']);
+    // Only g counts, not gg above him.
+    expect(rows[0][1].kinship).toBe(1 / 4);
+    expect(rows[0][1].shared).toBe(2);
+    expect(rows[0][1].total).toBe(2);
+  });
+
+  it('is symmetric in kinship and describes the row in the pop-up', () => {
+    const rows = matrix(family(), ['f', 'a']);
+    expect(rows[1][0].kinship).toBe(rows[0][1].kinship);
+    expect(kinshipCellTitle(rows[1][0])).toBe('2/2, child');
+    expect(kinshipCellTitle(rows[0][1])).toBe('1/1, parent');
+    const grand = matrix(family(), ['g', 'a']);
+    expect(kinshipCellTitle(grand[0][1])).toBe('0/0, grandparent');
+    expect(kinshipCellTitle(grand[1][0])).toBe('1/2, grandchild');
+    expect(kinshipCellTitle(matrix(family(), ['a', 'x'])[0][1])).toBe('0/2');
+    expect(kinshipCellTitle(matrix(family(), ['a', 'b'])[0][1])).toBe(
+      '2/2, sibling',
+    );
+    expect(kinshipCellTitle(matrix(family(), ['a', 'c'])[0][1])).toBe(
+      '1/2, closest common ancestor 2 and 2 generations up',
+    );
+  });
+});
+
+describe('kinshipCellColor', () => {
+  it('is white for none and darker for closer kinship', () => {
+    expect(kinshipCellColor(0)).toBe('rgb(255, 255, 255)');
+    expect(kinshipCellColor(1 / 2)).toBe('rgb(0, 97, 0)');
+    expect(kinshipCellColor(1 / 4)).toBe('rgb(0, 97, 0)');
+    expect(kinshipCellColor(1 / 8)).toBe('rgb(34, 125, 34)');
+    expect(kinshipCellColor(1 / 32)).toBe('rgb(78, 156, 78)');
+    expect(kinshipCellColor(2 ** -30)).toBe('rgb(198, 239, 206)');
+  });
+});
+
+test('profileSections puts group members together in list order', () => {
+  const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+    id: () => id,
+  }));
+  const groups = [{ persons: [e, a] }, { persons: [d] }, { persons: [c, b] }];
+  expect(profileSections([a, b, c, d, e], groups)).toStrictEqual([
+    [a, e],
+    [b, c],
+    [d],
+  ]);
+  expect(profileSections([a, b], [])).toStrictEqual([[a, b]]);
+  expect(profileSections([], [])).toStrictEqual([]);
 });

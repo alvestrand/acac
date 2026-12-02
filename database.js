@@ -434,6 +434,27 @@ class Database {
     }
     return ancestors;
   }
+  // Map of ancestor id -> generations up for each known ancestor of a
+  // person, by the shortest path, found by following the father and
+  // mother links like ancestorIds.
+  ancestorDistances(id) {
+    const distances = new Map();
+    let level = [id];
+    for (let generation = 1; level.length > 0; generation++) {
+      const next = [];
+      for (const personId of level) {
+        const person = this.get(personId);
+        for (const parentId of [person?.father(), person?.mother()]) {
+          if (parentId && this.get(parentId) && !distances.has(parentId)) {
+            distances.set(parentId, generation);
+            next.push(parentId);
+          }
+        }
+      }
+      level = next;
+    }
+    return distances;
+  }
   // The completeness index of a person (see Person), worked out from the
   // parent links. Like ancestorIds, this is always up to date.
   // memo maps ids already worked out to their index.

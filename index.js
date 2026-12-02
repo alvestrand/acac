@@ -255,6 +255,7 @@ const addProfileSuggestionsElement = document.getElementById(
   'add-profile-suggestions',
 );
 const profileListElement = document.getElementById('profile-list');
+const sharedMatrixElement = document.getElementById('shared-matrix');
 const queueSizeElement = document.getElementById('queue-size');
 const saveDatabaseButton = document.getElementById('save-database');
 const exportFileButton = document.getElementById('export-file');
@@ -688,6 +689,105 @@ function displayProfileList() {
       table.append(row);
     });
   profileListElement.append(table);
+  // The matrix is an extra; a failure in it must not stop the rest of
+  // the page, such as the groups shown after the profile list.
+  try {
+    displaySharedMatrix();
+  } catch (error) {
+    sharedMatrixElement.innerHTML = '';
+    showUnexpectedError('shared ancestors matrix', error);
+  }
+}
+
+// Show a square matrix of the profiles in the list, with the members of
+// each person group together and otherwise in the order of the list, where each cell is colored by the number of ancestors the row's
+// and the column's profiles share.
+function displaySharedMatrix() {
+  sharedMatrixElement.innerHTML = '';
+  const sections = display.profileSections(
+    display.sortProfiles(
+      profileList,
+      profileSortColumn,
+      profileSortReversed,
+      db,
+    ),
+    ancestorGroups,
+  );
+  const profiles = sections.flat();
+  // The indexes where a new section starts get a stronger border.
+  const sectionStarts = new Set();
+  sections.reduce((start, section) => {
+    sectionStarts.add(start);
+    return start + section.length;
+  }, 0);
+  sectionStarts.delete(0);
+  if (profiles.length < 2) {
+    return;
+  }
+  const ancestorIdsMemo = new Map();
+  const memoizedAncestorIds = (id) => {
+    if (!ancestorIdsMemo.has(id)) {
+      ancestorIdsMemo.set(id, db.ancestorIds(id));
+    }
+    return ancestorIdsMemo.get(id);
+  };
+  const rows = display.kinshipMatrix(
+    profiles,
+    (id) => db.ancestorDistances(id),
+    memoizedAncestorIds,
+  );
+  const table = document.createElement('table');
+  table.className = 'shared-matrix';
+  // The first row has the initials of the profiles, written vertically.
+  const heading = document.createElement('tr');
+  heading.append(document.createElement('td'));
+  profiles.forEach((profile, j) => {
+    const th = document.createElement('th');
+    th.className = 'column-heading';
+    th.classList.toggle('section-start-column', sectionStarts.has(j));
+    th.textContent = display.initials(profile.name());
+    heading.append(th);
+  });
+  table.append(heading);
+  rows.forEach((cells, i) => {
+    const row = document.createElement('tr');
+    const name = document.createElement('th');
+    name.className = 'row-heading';
+    name.classList.toggle('section-start-row', sectionStarts.has(i));
+    name.textContent = displayName(profiles[i]);
+    row.append(name);
+    cells.forEach((matrixCell, j) => {
+      const cell = document.createElement('td');
+      cell.classList.toggle('section-start-row', sectionStarts.has(i));
+      cell.classList.toggle('section-start-column', sectionStarts.has(j));
+      if (i === j) {
+        cell.classList.add('self');
+      } else {
+        cell.style.background = display.kinshipCellColor(matrixCell.kinship);
+        cell.title = display.kinshipCellTitle(matrixCell);
+      }
+      row.append(cell);
+    });
+    table.append(row);
+  });
+  sharedMatrixElement.append(table, kinshipLegend());
+}
+
+// A line of colored squares explaining the colors of the matrix.
+function kinshipLegend() {
+  const legend = document.createElement('div');
+  legend.className = 'shared-legend';
+  const entries = [['rgb(255, 255, 255)', 'no common ancestor']];
+  display.kinshipColors.forEach((color, index) => {
+    entries.push([`rgb(${color.join(', ')})`, display.kinshipLabels[index]]);
+  });
+  entries.forEach(([color, label]) => {
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = color;
+    legend.append(swatch, ` ${label} `);
+  });
+  return legend;
 }
 
 function addNameToProfileList(person) {
