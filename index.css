@@ -227,3 +227,53 @@ tr.excluded {
 #add-profile-suggestions li.marked {
   background: #def;
 }
+
+/* The matrix of shared ancestors: one small square per pair. */
+table.shared-matrix td {
+  width: 1em;
+  height: 1em;
+  padding: 0;
+}
+
+table.shared-matrix td.self {
+  background: #ccc;
+}
+
+table.shared-matrix th {
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+table.shared-matrix th.row-heading {
+  text-align: left;
+}
+
+/* The initials at the top read from the bottom up, above the column. */
+table.shared-matrix th.column-heading {
+  writing-mode: vertical-rl;
+  transform: none;
+  text-align: left;
+  vertical-align: bottom;
+}
+
+.shared-legend {
+  margin-top: 0.5em;
+}
+
+.shared-legend .swatch {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 1px solid black;
+  vertical-align: middle;
+  margin-left: 0.5em;
+}
+
+/* A stronger border where the next group of the matrix starts. */
+table.shared-matrix .section-start-row {
+  border-top: 3px solid black;
+}
+
+table.shared-matrix .section-start-column {
+  border-left: 3px solid black;
+}

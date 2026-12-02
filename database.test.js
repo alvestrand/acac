@@ -343,3 +343,20 @@ test('mergeFrom combines markers', () => {
   db.mergeFrom(other);
   expect([...db.get('a').markers].sort()).toStrictEqual(['one', 'two']);
 });
+
+test('ancestorDistances gives the generations up by the shortest path', () => {
+  const db = new Database();
+  db.addWithAttributes('gf', { name: 'Grandfather' });
+  db.addWithAttributes('f', { name: 'Father', father: 'gf' });
+  db.addWithAttributes('c', {
+    name: 'Child',
+    father: 'f',
+    mother: 'gf',
+  });
+  expect([...db.ancestorDistances('c')].sort()).toStrictEqual([
+    ['f', 1],
+    ['gf', 1],
+  ]);
+  expect(db.ancestorDistances('gf').size).toBe(0);
+  expect(db.ancestorDistances('unknown').size).toBe(0);
+});
