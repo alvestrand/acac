@@ -3,8 +3,9 @@ import { GeniClient } from './async_geni.js';
 import { isolateId } from './geni_structures.js';
 import { DatabaseFile } from './opfsdb.js';
 import {
-  exportToJsonString,
+  exportToJsonStrings,
   parseExport,
+  combineExports,
   applyImport,
   exportGroupToJsonString,
   parseGroupExport,
@@ -15,7 +16,7 @@ import * as display from './display_functions.js';
 import { TreeBuilder } from './tree_builder.js';
 
 let db = new Database();
-// The file the database and the groups are saved in, which may also be
+// The files the database and the groups are saved in, which may also be
 // in use by other tabs.
 const databaseFile = new DatabaseFile(localStorage);
 let lastDatabaseSize = 0;
@@ -279,11 +280,11 @@ const algorithmSelectElement = document.getElementById('algorithm-select');
 const displayPathElement = document.getElementById('display-path');
 const initialsOnlyElement = document.getElementById('initials-only');
 
-// Groups of profiles, saved in the database file.
+// Groups of profiles, saved in their own file, apart from the database.
 const groupStore = databaseFile.groupStore;
 // Name of the group currently being worked on. Each tab has its own,
 // remembered in sessionStorage for when the tab is reloaded. A new tab
-// starts with the current group saved in the database file.
+// starts with the current group saved in the groups file.
 let currentGroup = '';
 const currentGroupKey = 'currentSet';
 
@@ -1360,15 +1361,19 @@ function downloadJson(json, fileName) {
   URL.revokeObjectURL(url);
 }
 
+// Save the cache of Geni data and the groups as two files. The browser
+// may ask whether to allow downloading several files.
 function exportToFile() {
-  const exported = exportToJsonString(
+  const exported = exportToJsonStrings(
     db,
     groupStore,
     currentGroup,
     currentProfileIds(),
     currentExcludedIds(),
   );
-  downloadJson(exported, display.databaseFileName(new Date()));
+  const now = new Date();
+  downloadJson(exported.cache, display.cacheFileName(now));
+  downloadJson(exported.groups, display.groupsFileName(now));
 }
 
 function saveGroupToFile() {
@@ -1420,46 +1425,61 @@ async function loadGroupFromFile(file) {
     `${result.kept} kept as in the database`;
 }
 
-async function importFromFile(file) {
+// Replace the cache, the groups, or both with the contents of the
+// files: the cache file and the groups file saved by "Save to file", or
+// one file from an older version that has both.
+async function importFromFiles(files) {
+  const names = files.map((file) => file.name).join(', ');
   let imported;
   try {
-    imported = parseExport(await file.text());
+    imported = combineExports(
+      await Promise.all(
+        files.map(async (file) => parseExport(await file.text())),
+      ),
+    );
   } catch (error) {
-    showErrorMessage('Could not load ' + file.name + ': ' + error.message);
+    showErrorMessage('Could not load ' + names + ': ' + error.message);
     return;
   }
-  if (
-    !confirm(
-      'Replace the current database and all groups with the ' +
-        'contents of ' +
-        file.name +
-        '?',
-    )
-  ) {
+  const replaced = {
+    database: 'persons' in imported,
+    groups: 'groups' in imported,
+  };
+  const what = [
+    replaced.database && 'the current database',
+    replaced.groups && 'all groups',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  if (!confirm('Replace ' + what + ' with the contents of ' + names + '?')) {
     return;
   }
   const importedGroup = applyImport(imported, db, groupStore);
-  // The file is replaced without reading it, so that a backup can be
-  // restored also when the stored file is damaged.
+  // The files are replaced without reading them, so that a backup can
+  // be restored also when a stored file is damaged.
   if (databaseUnreadable) {
-    // The page did not finish starting: start it again from the new file.
+    // The page did not finish starting: start it again from the new files.
     try {
-      await databaseFile.replace(db, importedGroup);
+      await databaseFile.replace(db, importedGroup ?? '', replaced);
     } catch (error) {
       showUnexpectedError('could not replace the database', error, true);
       return;
     }
-    sessionStorage.setItem(currentGroupKey, importedGroup);
+    if (importedGroup !== undefined) {
+      sessionStorage.setItem(currentGroupKey, importedGroup);
+    }
     location.reload();
     return;
   }
-  // The current group as shown on the page is replaced too, so it is
-  // selected before saving.
-  selectGroup(importedGroup);
+  // The current group as shown on the page is replaced too, if the
+  // groups are, so it is selected before saving.
+  if (importedGroup !== undefined) {
+    selectGroup(importedGroup);
+  }
   buildAncestorGroups();
   saveCurrentGroupState();
   try {
-    await databaseFile.replace(db, currentGroup);
+    await databaseFile.replace(db, currentGroup, replaced);
   } catch (error) {
     showUnexpectedError('could not replace the database', error);
     return;
@@ -1706,12 +1726,12 @@ importFileButton.addEventListener('click', () => {
 });
 
 importFileInput.addEventListener('change', async () => {
-  const file = importFileInput.files[0];
+  const files = [...importFileInput.files];
   // Reset so that choosing the same file again triggers a new change event.
   importFileInput.value = '';
-  if (file) {
+  if (files.length > 0) {
     startUserOperation();
-    await importFromFile(file);
+    await importFromFiles(files);
   }
 });
 
@@ -1808,7 +1828,7 @@ if (
   displayPathElement.value = storedDisplayPath;
 }
 // A reloaded tab keeps its group; a new tab takes the one saved in the
-// database file, if that group still exists.
+// groups file, if that group still exists.
 const storedCurrentGroup = databaseFile.storedCurrentGroup;
 selectGroup(
   sessionStorage.getItem(currentGroupKey) ??

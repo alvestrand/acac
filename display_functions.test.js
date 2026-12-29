@@ -25,7 +25,8 @@ import {
   algorithmLabel,
   treeBuildingResult,
   dateStamp,
-  databaseFileName,
+  cacheFileName,
+  groupsFileName,
   groupFileName,
 } from './display_functions.js';
 
@@ -312,7 +313,8 @@ test('treeBuildingResult tells whether the build was stopped', () => {
 test('file names carry the date and the group name', () => {
   const date = new Date('2026-10-18T12:00:00Z');
   expect(dateStamp(date)).toBe('2026-10-18');
-  expect(databaseFileName(date)).toBe('acac-2026-10-18.json');
+  expect(cacheFileName(date)).toBe('acac-Cache-2026-10-18.json');
+  expect(groupsFileName(date)).toBe('acac-Groups-2026-10-18.json');
   expect(groupFileName('segment 7', date)).toBe(
     'acac-group-segment 7-2026-10-18.json',
   );

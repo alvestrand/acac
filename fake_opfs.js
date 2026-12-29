@@ -10,6 +10,9 @@ class FakeFileHandle {
     // when another tab has saved it since the File was taken. Reading
     // its start, for the version, still works.
     this.failReads = false;
+    // When true, writing the file fails when it is closed, leaving the
+    // content as it was.
+    this.failWrites = false;
   }
   async getFile() {
     const blob = new Blob([this.content]);
@@ -40,6 +43,9 @@ class FakeFileHandle {
         pending += data;
       },
       async close() {
+        if (handle.failWrites) {
+          throw new Error('The file could not be written');
+        }
         handle.content = pending;
       },
     };
@@ -96,7 +102,7 @@ class FakeLocks {
   }
 }
 
-// An environment for DatabaseFile, in which all tabs share one file.
+// An environment for DatabaseFile, in which all tabs share the files.
 function fakeEnvironment() {
   const directory = new FakeDirectory();
   return { directory: async () => directory, locks: new FakeLocks() };
