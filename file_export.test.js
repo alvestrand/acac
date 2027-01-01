@@ -1,13 +1,23 @@
 import { Database } from './database.js';
 import { GroupStore } from './groups.js';
 import {
-  exportToJsonString,
+  exportToJsonStrings,
   parseExport,
+  combineExports,
   applyImport,
   exportGroupToJsonString,
   parseGroupExport,
   mergeGroupImport,
 } from './file_export.js';
+
+// The cache and groups files saved by exportToJsonStrings, put together
+// as one parsed file, like the one file of older versions.
+function exportToJsonString(...args) {
+  const exported = exportToJsonStrings(...args);
+  return JSON.stringify(
+    combineExports([parseExport(exported.cache), parseExport(exported.groups)]),
+  );
+}
 
 function makeSourceState() {
   const db = new Database();
@@ -74,16 +84,20 @@ test('Import replaces existing persons and groups', () => {
   expect(groupStore2.has('stale')).toBe(false);
 });
 
-test('Exported groups contain only ids', () => {
+test('Exported groups hold ids, notes and excluded members in each group', () => {
   const { db, groupStore } = makeSourceState();
+  groupStore.saveNotes('saved', 'Remember this family');
+  groupStore.saveExcluded('saved', ['g1']);
   const parsed = parseExport(
     exportToJsonString(db, groupStore, 'current', ['g2']),
   );
   expect(parsed.groups).toStrictEqual({
-    saved: ['g1'],
-    ids: ['g2'],
-    current: ['g2'],
+    saved: { members: ['g1'], notes: 'Remember this family', excluded: ['g1'] },
+    ids: { members: ['g2'], notes: '', excluded: [] },
+    current: { members: ['g2'], notes: '', excluded: [] },
   });
+  expect(parsed.excluded).toBeUndefined();
+  expect(parsed.groupNotes).toBeUndefined();
 });
 
 test('Import accepts files with whole person records in groups', () => {
@@ -103,9 +117,78 @@ test('parseExport rejects invalid JSON', () => {
 });
 
 test('parseExport rejects JSON that is not an export', () => {
-  expect(() => parseExport('null')).toThrow('Not a saved database');
-  expect(() => parseExport('{"persons": {}}')).toThrow('Not a saved database');
-  expect(() => parseExport('{"groups": {}}')).toThrow('Not a saved database');
+  const message = 'Not a saved cache or groups file';
+  expect(() => parseExport('null')).toThrow(message);
+  expect(() => parseExport('{}')).toThrow(message);
+  expect(() => parseExport('{"persons": 5}')).toThrow(message);
+  expect(() => parseExport('{"persons": {}, "groups": null}')).toThrow(message);
+});
+
+test('the cache and the groups are saved as two separate files', () => {
+  const { db, groupStore } = makeSourceState();
+  groupStore.saveNotes('saved', 'Remember this family');
+  const exported = exportToJsonStrings(db, groupStore, 'current', ['g2']);
+
+  const cache = parseExport(exported.cache);
+  expect(Object.keys(cache).sort()).toStrictEqual(['merged', 'persons']);
+  expect(Object.keys(cache.persons).sort()).toStrictEqual(['g1', 'g2']);
+
+  const groups = parseExport(exported.groups);
+  expect(Object.keys(groups).sort()).toStrictEqual(['currentGroup', 'groups']);
+  expect(groups.currentGroup).toBe('current');
+  expect(groups.groups.saved.notes).toBe('Remember this family');
+
+  const db2 = new Database();
+  const groupStore2 = new GroupStore();
+  const currentGroup = applyImport(
+    combineExports([cache, groups]),
+    db2,
+    groupStore2,
+  );
+  expect(currentGroup).toBe('current');
+  expect(db2.size()).toBe(2);
+  expect(groupStore2.entries('saved')).toStrictEqual(['g1']);
+  expect(groupStore2.notes('saved')).toBe('Remember this family');
+});
+
+test('a file with only the cache leaves the groups as they are', () => {
+  const { db, groupStore } = makeSourceState();
+  const { cache } = exportToJsonStrings(db, groupStore, 'current', ['g2']);
+  const db2 = new Database();
+  db2.addWithAttributes('old', { id: 'profile-old', name: 'Old' });
+  const groupStore2 = new GroupStore();
+  groupStore2.save('mine', ['old']);
+  expect(applyImport(parseExport(cache), db2, groupStore2)).toBeUndefined();
+  expect(db2.get('old')).toBeUndefined();
+  expect(db2.size()).toBe(2);
+  expect(groupStore2.entries('mine')).toStrictEqual(['old']);
+});
+
+test('a file with only the groups leaves the database as it is', () => {
+  const { db, groupStore } = makeSourceState();
+  const { groups } = exportToJsonStrings(db, groupStore, 'current', ['g2']);
+  const db2 = new Database();
+  db2.addWithAttributes('old', { id: 'profile-old', name: 'Old' });
+  const groupStore2 = new GroupStore();
+  groupStore2.save('mine', ['old']);
+  expect(applyImport(parseExport(groups), db2, groupStore2)).toBe('current');
+  expect(db2.get('old')).toBeDefined();
+  expect(db2.size()).toBe(1);
+  expect(groupStore2.has('mine')).toBe(false);
+  expect(groupStore2.entries('saved')).toStrictEqual(['g1']);
+});
+
+test('combineExports rejects two files with the same part', () => {
+  const { db, groupStore } = makeSourceState();
+  const exported = exportToJsonStrings(db, groupStore, 'current', ['g2']);
+  const cache = parseExport(exported.cache);
+  const groups = parseExport(exported.groups);
+  expect(() => combineExports([cache, cache])).toThrow(
+    'Two of the files hold the cache',
+  );
+  expect(() => combineExports([groups, groups])).toThrow(
+    'Two of the files hold the groups',
+  );
 });
 
 function makeFamily() {
@@ -332,10 +415,10 @@ test('Export and import round trip keeps the excluded members', () => {
     ['g1', 'g2'],
     ['g1'],
   );
-  expect(parseExport(exported).excluded).toStrictEqual({
-    ids: ['g2'],
-    current: ['g1'],
-  });
+  const groups = parseExport(exported).groups;
+  expect(groups.ids.excluded).toStrictEqual(['g2']);
+  expect(groups.current.excluded).toStrictEqual(['g1']);
+  expect(groups.saved.excluded).toStrictEqual([]);
 
   const groupStore2 = new GroupStore();
   groupStore2.save('stale', ['x']);
@@ -410,4 +493,24 @@ test('parseGroupExport rejects a bad excluded list', () => {
     });
   expect(() => parseGroupExport(file('a'))).toThrow('Not a saved group');
   expect(() => parseGroupExport(file([1]))).toThrow('Not a saved group');
+});
+
+test('Import accepts the older format with excluded and notes outside the groups', () => {
+  const { db } = makeSourceState();
+  const oldFormat = JSON.stringify({
+    ...db.toJsonObject(),
+    groups: { old: ['g1', 'g2'], other: ['g1'] },
+    excluded: { old: ['g2'] },
+    groupNotes: { old: 'old notes' },
+    currentGroup: 'old',
+  });
+  const groupStore2 = new GroupStore();
+  expect(applyImport(parseExport(oldFormat), new Database(), groupStore2)).toBe(
+    'old',
+  );
+  expect(groupStore2.entries('old')).toStrictEqual(['g1', 'g2']);
+  expect(groupStore2.excluded('old')).toStrictEqual(['g2']);
+  expect(groupStore2.notes('old')).toBe('old notes');
+  expect(groupStore2.excluded('other')).toStrictEqual([]);
+  expect(groupStore2.notes('other')).toBe('');
 });

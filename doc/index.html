@@ -191,16 +191,26 @@
       available after restarting the browser. ACAC saves them after fetching
       from Geni and when you switch groups; hit the "save database" button to
       save your work at other times, or use "save to file" to save the
-      database to a file. Filenames are automatically generated.
+      database to files. Filenames are automatically generated.
     </p>
     <p>
-      A file saved with "save to file" is a backup of the whole database and
-      all groups; keep a recent one. "Load from file" replaces the database
-      and all groups with the contents of such a file. This also works when
-      the browser's copy of the database has been damaged and ACAC says it
-      could not read the database: load your latest backup, and ACAC starts
-      again from it. The damaged copy is kept aside in the browser, but
-      anything added since the backup was saved is lost.
+      Your own work and the data fetched from Geni are kept apart. The
+      groups, with their notes and the current group, are what you entered
+      and cannot be fetched again; the cache of Geni profiles can. "Save to
+      file" therefore saves two files, <code>acac-Cache-</code> and
+      <code>acac-Groups-</code> followed by the date; the browser may ask
+      whether to allow downloading several files. Together they are a backup
+      of the whole database and all groups; keep a recent pair. "Load from
+      file" takes one or both of them (select both together). It replaces the
+      cache with the contents of the cache file and all groups with the
+      contents of the groups file, and leaves alone what no selected file
+      has, so you can restore your groups without touching the cache, or the
+      other way round. A single file from an older version of ACAC, which
+      holds both, can also be loaded. This also works when the browser's
+      copy of the database has been damaged and ACAC says it could not read
+      the database: load your latest backup, and ACAC starts again from it.
+      The damaged copy is kept aside in the browser, but anything added since
+      the backup was saved is lost.
     </p>
     <p>
       "Save group" saves the information gathered for the current group to a

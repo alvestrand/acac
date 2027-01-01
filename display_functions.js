@@ -394,9 +394,14 @@ function dateStamp(date) {
   return date.toISOString().slice(0, 10);
 }
 
-// The name of the file for saving the whole database.
-function databaseFileName(date) {
-  return 'acac-' + dateStamp(date) + '.json';
+// The names of the files for saving the whole database: the cache of
+// Geni data and the groups.
+function cacheFileName(date) {
+  return 'acac-Cache-' + dateStamp(date) + '.json';
+}
+
+function groupsFileName(date) {
+  return 'acac-Groups-' + dateStamp(date) + '.json';
 }
 
 // The name of the file for saving the group named groupName.
@@ -556,6 +561,7 @@ export {
   algorithmLabel,
   treeBuildingResult,
   dateStamp,
-  databaseFileName,
+  cacheFileName,
+  groupsFileName,
   groupFileName,
 };

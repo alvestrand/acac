@@ -1,77 +1,133 @@
-// Conversion of the database and the groups to and from a single JSON
-// string, used for saving to and loading from a file.
-// In the file, each group is a list of person ids. The members of each
-// group excluded from matching are under excluded, as a map of group name
-// -> list of ids; files from older versions have none.
+// Conversion of the database and the groups to and from JSON strings,
+// used for saving to and loading from files. They are saved as two
+// files, so that the cache of Geni data and what the user entered stay
+// apart: the cache file holds the persons, and the groups file the
+// groups and the current group. Files of older versions hold both in
+// one file, which can still be loaded.
+// In the groups file, each group is an object with its members (a list
+// of person ids), its notes, and the ids of the members excluded from
+// matching. Files from older versions have each group as a list of
+// members, with the excluded ones under excluded and the notes under
+// groupNotes, as maps of group name -> list of ids and text; older
+// files may have none of these, or person records instead of ids.
 
 import { profileIds } from './groups.js';
 
-// Represent the database and all groups in the GroupStore as a JSON string.
-// The current group is included even if it has not been saved.
-function exportToJsonString(
+// Represent the database and all groups in the GroupStore as two JSON
+// strings, { cache, groups }. The current group is included in the
+// groups even if it has not been saved.
+function exportToJsonStrings(
   db,
   groupStore,
   currentGroup,
   currentProfileIds,
   currentExcludedIds = [],
 ) {
-  const groups = groupStore.groups();
-  groups[currentGroup] = currentProfileIds;
-  const excluded = {};
-  const notes = {};
-  for (const name of Object.keys(groups)) {
-    const ids =
-      name === currentGroup ? currentExcludedIds : groupStore.excluded(name);
-    if (ids.length > 0) {
-      excluded[name] = ids;
-    }
-    const groupNotes = groupStore.notes(name);
-    if (groupNotes !== '') {
-      notes[name] = groupNotes;
-    }
+  const groups = {};
+  for (const name of groupStore.names(currentGroup)) {
+    groups[name] =
+      name === currentGroup
+        ? {
+            members: currentProfileIds,
+            notes: groupStore.notes(name),
+            excluded: currentExcludedIds,
+          }
+        : {
+            members: groupStore.entries(name),
+            notes: groupStore.notes(name),
+            excluded: groupStore.excluded(name),
+          };
   }
-  return JSON.stringify(
-    {
-      ...db.toJsonObject(),
-      groups: groups,
-      excluded: excluded,
-      groupNotes: notes,
-      currentGroup: currentGroup,
-    },
-    null,
-    2,
-  );
+  return {
+    cache: JSON.stringify(db.toJsonObject(), null, 2),
+    groups: JSON.stringify({ groups, currentGroup }, null, 2),
+  };
 }
 
-// Parse a string produced by exportToJsonString.
-// Throws an Error if the string is not a valid export.
+function isObject(value) {
+  return typeof value === 'object' && value !== null;
+}
+
+// Parse a string produced by exportToJsonStrings, or a file of an older
+// version with both. The result has persons if the file holds the
+// cache, and groups if it holds the groups.
+// Throws an Error if the string is neither.
 function parseExport(data) {
   const imported = JSON.parse(data);
   if (
-    !imported ||
-    typeof imported.persons !== 'object' ||
-    typeof imported.groups !== 'object'
+    !isObject(imported) ||
+    !(isObject(imported.persons) || isObject(imported.groups)) ||
+    ('persons' in imported && !isObject(imported.persons)) ||
+    ('groups' in imported && !isObject(imported.groups))
   ) {
-    throw new Error('Not a saved database');
+    throw new Error('Not a saved cache or groups file');
   }
   return imported;
 }
 
-// Replace the contents of the database and all groups in the GroupStore
-// with the result of parseExport. Returns the name of the current group
-// to select.
+// Put the results of parseExport for several files together, for
+// applyImport. Throws an Error if two files hold the same part.
+function combineExports(parsedFiles) {
+  const combined = {};
+  for (const parsed of parsedFiles) {
+    for (const part of ['persons', 'groups']) {
+      if (part in parsed && part in combined) {
+        throw new Error(
+          'Two of the files hold the ' +
+            (part === 'persons' ? 'cache' : 'groups'),
+        );
+      }
+    }
+    Object.assign(combined, parsed);
+  }
+  return combined;
+}
+
+// The groups of the result of parseExport or combineExports, in either
+// format, as an object of name -> { members, notes, excluded }, where
+// members and excluded are lists of ids.
 // Files from older versions may have person records instead of ids
 // in the groups; these are converted to ids.
+function importedGroups(imported) {
+  const groups = {};
+  for (const [name, group] of Object.entries(imported.groups)) {
+    if (Array.isArray(group)) {
+      groups[name] = {
+        members: profileIds(group),
+        notes: imported.groupNotes?.[name] ?? '',
+        excluded: imported.excluded?.[name] ?? [],
+      };
+    } else {
+      groups[name] = {
+        members: profileIds(group.members ?? []),
+        notes: group.notes ?? '',
+        excluded: group.excluded ?? [],
+      };
+    }
+  }
+  return groups;
+}
+
+// Replace the contents of the database with the persons, and all
+// groups in the GroupStore with the groups, of the result of
+// parseExport or combineExports; a part the import lacks is left as it
+// is. Returns the name of the current group to select, or undefined if
+// the import has no groups.
 function applyImport(imported, db, groupStore) {
-  db.clear();
-  db.fromJsonObject(imported);
+  if ('persons' in imported) {
+    db.clear();
+    db.fromJsonObject(imported);
+  }
+  if (!('groups' in imported)) {
+    return undefined;
+  }
   for (const name of Object.keys(groupStore.groups())) {
     groupStore.remove(name);
   }
-  for (const [name, profiles] of Object.entries(imported.groups)) {
-    groupStore.save(name, profileIds(profiles));
-    groupStore.saveExcluded(name, imported.excluded?.[name] ?? []);
-    groupStore.saveNotes(name, imported.groupNotes?.[name] ?? '');
+  for (const [name, group] of Object.entries(importedGroups(imported))) {
+    groupStore.save(name, group.members);
+    groupStore.saveExcluded(name, group.excluded);
+    groupStore.saveNotes(name, group.notes);
   }
   return imported.currentGroup ?? '';
 }
@@ -168,8 +224,10 @@ function mergeGroupImport(imported, db) {
 }
 
 export {
-  exportToJsonString,
+  exportToJsonStrings,
   parseExport,
+  combineExports,
+  importedGroups,
   applyImport,
   exportGroupToJsonString,
   parseGroupExport,

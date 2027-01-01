@@ -2,8 +2,10 @@
 // group in a saved database file, with each grouping algorithm,
 // so that the algorithms can be compared.
 //
-// Usage: node tools/count_groups.js [file] [--algorithm=a,b] [--verbose]
-// The file defaults to samples/database.json, and all algorithms in
+// Usage: node tools/count_groups.js [files] [--algorithm=a,b] [--verbose]
+// The files are the cache and groups files saved by "Save to file", or
+// one file from an older version that has both. They default to
+// samples/database.json, and all algorithms in
 // groupingAlgorithms are run unless --algorithm names some of them.
 // --verbose keeps the progress logging from ancestor_finder.js and lists
 // each ancestor group with its members and closest common ancestors.
@@ -13,14 +15,15 @@
 
 import { readFileSync } from 'node:fs';
 import { Database } from '../database.js';
-import { parseExport } from '../file_export.js';
-import { profileIds } from '../groups.js';
+import { parseExport, combineExports, importedGroups } from '../file_export.js';
 import { groupingAlgorithms, removeInnerParents } from '../ancestor_finder.js';
 
 const args = process.argv.slice(2);
 const verbose = args.includes('--verbose');
-const fileName =
-  args.find((arg) => !arg.startsWith('--')) ?? 'samples/database.json';
+const fileNames = args.filter((arg) => !arg.startsWith('--'));
+if (fileNames.length === 0) {
+  fileNames.push('samples/database.json');
+}
 const algorithmArg = args.find((arg) => arg.startsWith('--algorithm='));
 const algorithmNames = algorithmArg
   ? algorithmArg.substring('--algorithm='.length).split(',')
@@ -35,13 +38,20 @@ for (const name of algorithmNames) {
   }
 }
 
-const imported = parseExport(readFileSync(fileName, 'utf8'));
+const imported = combineExports(
+  fileNames.map((name) => parseExport(readFileSync(name, 'utf8'))),
+);
+if (!imported.persons || !imported.groups) {
+  console.error('The files need to hold both the cache and the groups.');
+  process.exit(1);
+}
+const savedGroups = importedGroups(imported);
 const db = new Database();
 db.fromJsonObject(imported);
 db.createAncestors();
 console.log(
-  `${fileName}: ${db.size()} persons,`,
-  `${Object.keys(imported.groups).length} groups`,
+  `${fileNames.join(', ')}: ${db.size()} persons,`,
+  `${Object.keys(savedGroups).length} groups`,
 );
 
 // ancestor_finder.js logs a lot; keep it quiet unless asked.
@@ -68,8 +78,7 @@ function closestGenerations(group) {
 
 const width = Math.max(...algorithmNames.map((name) => name.length));
 
-for (const [name, entries] of Object.entries(imported.groups)) {
-  const ids = profileIds(entries);
+for (const [name, { members: ids }] of Object.entries(savedGroups)) {
   const persons = ids.map((id) => db.get(id)).filter((person) => person);
   const missing = ids.length - persons.length;
   log(

@@ -258,44 +258,69 @@ built in <code>index.js</code> using
 <code>display_functions.js</code>.</li>
 <li><code>groups.js</code>: group membership, notes, and profiles
 excluded from matching, held in memory by <code>GroupStore</code> and
-saved in the database file by <code>opfsdb.js</code>.
+saved in the groups file by <code>opfsdb.js</code>.
 <code>mergeGroups</code> merges the groups of two tabs three ways; both
 notes texts are kept, separated by <code>\n---\n</code>, when both tabs
 changed them. <code>readStoredGroups</code> reads the groups that older
 versions kept in localStorage. The name of the current group is not part
 of the groups: each tab keeps its own in <code>index.js</code>,
 remembered in sessionStorage, and a new tab starts with the one in the
-database file (see <code>opfsdb.js</code>).</li>
+groups file (see <code>opfsdb.js</code>).</li>
 <li><code>file_export.js</code>: whole-database and group export/import.
-When merging records, newer Geni <code>updated_at</code> data replaces
-older attributes while parent links from either record are
-retained.</li>
+“Save to file” writes two files,
+<code>acac-Cache-&lt;date&gt;.json</code> (<code>persons</code>,
+<code>merged</code>) and <code>acac-Groups-&lt;date&gt;.json</code>
+(<code>groups</code>, each group an object of <code>members</code>,
+<code>notes</code> and <code>excluded</code>, and
+<code>currentGroup</code>), like the two files in the browser. Older
+versions had each group as a list of members, with <code>excluded</code>
+and <code>groupNotes</code> as separate maps by group name;
+<code>importedGroups</code> reads those too. <code>parseExport</code>
+accepts either, or the single file with both that older versions wrote;
+<code>combineExports</code> puts several together, and
+<code>applyImport</code> replaces only the parts present, so that
+loading one file leaves the other part as it is
+(<code>DatabaseFile.replace</code> is told which parts to replace). When
+merging records, newer Geni <code>updated_at</code> data replaces older
+attributes while parent links from either record are retained.</li>
 <li><code>opfsdb.js</code>: <code>DatabaseFile</code> persists the
-profile database and groups in one file in the Origin Private File
-System. The file has a version number that is incremented on each save.
-If the stored version is higher than the one the tab last loaded or
-saved, another tab has saved, and the stored data is merged into the
-tab’s (<code>Database.mergeFrom</code>, <code>mergeGroups</code>) before
-saving. Saves run under a Web Lock, and loading reads the file under the
-same lock: a file snapshot read while another tab saves fails with
-<code>NotReadableError</code>. If a save cannot read the stored file,
-the save fails and the file is kept; only a file whose contents are not
-a database is overwritten. <code>index.js</code> shows a failed load as
-an unexpected error and stops starting the page, rather than going on
-with an empty database. <code>replace</code>, used by “Load from file”
-to restore a backup, writes a new file without reading the stored one:
-it moves the old file to <code>GeniDatabase.old</code> (or deletes it if
-it cannot be moved) and gives the new file a higher version than the old
-one, so other tabs merge it rather than save over it. A tab whose load
-failed reloads after the restore. A file with no <code>groups</code> is
-migrated from localStorage. Each save also stores the saving tab’s
-current group, which a new tab starts with; files from older versions
-have none, and the old <code>currentSet</code> key in localStorage is
-read instead. localStorage is only read. The page’s display settings
-(initials only, grouping algorithm and year limit, “Show”) are kept per
-tab in sessionStorage, so saving the file is the only change that
-reaches other tabs. Deleting profiles is not merged: a removed profile
-comes back from another tab’s file.</li>
+profile database and the groups in two files in the Origin Private File
+System. <code>GeniDatabase</code> holds the cache of what was fetched
+from Geni; <code>GeniGroups</code> holds what the user entered: the
+groups and the current group of the tab that saved last. The cache can
+be fetched again, the groups cannot, so keeping them apart means that
+clearing, replacing or damaging one does not touch the other. Each file
+has its own version number, incremented on each save of it. If a stored
+version is higher than the one the tab last loaded or saved, another tab
+has saved, and the stored data is merged into the tab’s
+(<code>Database.mergeFrom</code>, <code>mergeGroups</code>) before
+saving. Saves run under one Web Lock for both files, and loading reads
+them under the same lock: a file snapshot read while another tab saves
+fails with <code>NotReadableError</code>. A save writes the groups file
+first, so that if writing the database fails, the groups are saved.
+Every save writes both files. If a save cannot read a stored file, the
+save fails and the file is kept; only a database file whose contents are
+not a database is overwritten. A groups file that cannot be parsed stops
+the load and fails saves, rather than being overwritten.
+<code>index.js</code> shows a failed load as an unexpected error and
+stops starting the page, rather than going on with an empty database.
+<code>replace</code>, used by “Load from file” to restore a backup,
+writes new files without reading the stored ones: it moves the old files
+to <code>GeniDatabase.old</code> and <code>GeniGroups.old</code> (or
+deletes them if they cannot be moved) and gives the new files higher
+versions than the old ones, so other tabs merge them rather than save
+over them. A tab whose load failed reloads after the restore. Groups are
+taken, in this order, from the groups file; from a database file of an
+older version, which held them in a <code>groups</code> key and the
+current group in <code>currentGroup</code> (the next save writes the
+groups file and rewrites the database file without them); or from
+localStorage. localStorage is only read, and the old
+<code>currentSet</code> key there is read for the current group if
+nothing else has one. The page’s display settings (initials only,
+grouping algorithm and year limit, “Show”) are kept per tab in
+sessionStorage, so saving the files is the only change that reaches
+other tabs. Deleting profiles is not merged: a removed profile comes
+back from another tab’s file.</li>
 <li><code>fake_opfs.js</code>: in-memory fakes of the file system
 directory and Web Locks, used by <code>opfsdb.test.js</code>.</li>
 <li><code>fake_geni_client.js</code>: an in-memory Geni API fake used by
@@ -371,6 +396,14 @@ uses unions.</li>
 </ul>
 <h2 id="known-issues-and-limits">Known Issues and Limits</h2>
 <ul>
+<li>A tab running a version from before the groups got their own file
+keeps writing groups into <code>GeniDatabase</code>, where this version
+no longer reads them, so its group changes are lost. Reload any tab that
+was open when ACAC was updated.</li>
+<li>Every save writes the whole database file, even when only the groups
+changed, and so raises its version, which makes other tabs read and
+merge it. Saving only the groups when the database is unchanged would
+avoid that.</li>
 <li><code>index.js</code> has only a smoke test,
 <code>index_page.test.js</code>, which loads the page in headless Chrome
 and checks that it starts without errors. Test UI changes in a browser
